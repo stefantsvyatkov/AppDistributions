@@ -11,7 +11,9 @@ A stream is
            of it (HLS of some broadcasters), or, after ffmpeg waited 30 s in vain, curl got 16 KB of it that is not
            a web page (old Shoutcast servers keep this ffmpeg waiting);
   blocked  when its server refused (401, 403, or another 4xx but 400 and 404): usually a station that plays
-           only in its own country or not to data centres (this check runs in one abroad), so it never fails;
+           only in its own country or not to data centres (this check runs in one abroad), so it never fails -
+           unless the refusal's own words say the station is gone ("403 Station config not found", "410 Gone"; see
+           GONE): that fails, with the reason "gone: " (the owner's choice of 2026-12-01);
   failed   otherwise (no answer, 404, 5xx, a web page instead of sound, nothing decodable...), twice: every
            failure is played once more at the end of the run, with a browser's name and at most two streams of
            a server at a time, because big hosts (zeno.fm, sharp-stream) stop answering when asked too often;
@@ -155,6 +157,15 @@ def sends_sound(address, agent):
 # one of 40{0,1,3,4}": 405, 407, 429, 451...).
 REFUSED = ("Server returned 401", "Server returned 403", "Server returned 4XX", "403 Forbidden", "451 Unavailable")
 
+# A refusal whose own words say the station is gone, in ffmpeg's "HTTP error <code> <reason>" line, is a failure, not a
+# block (the owner's choice of 2026-12-01: BG Voice Hit Mix stayed in the catalogue for weeks on radio.co's "403 Station
+# config not found"; others said "403 Stream not available", "410 Gone"). Never a reason that names a place ("not
+# available in your country") or the law (451 "Unavailable For Legal Reasons"): those are blocks.
+GONE = re.compile(
+    r"HTTP error 4\d\d\b.*?\b(not found|not available|gone|no longer|suspended|disabled|deleted|removed"
+    r"|does ?n[o']t exist|unknown (station|mount|stream))", re.IGNORECASE)
+PLACE = re.compile(r"countr|region|territor|location|geo|legal", re.IGNORECASE)
+
 # A title that is a notice, not a song: the stream plays, but only to say that it is gone ("Newlinks - EN" and
 # "Newlink - DE" of BadRock's old addresses, 2026-10-08), in English and Bulgarian.
 NOTICE = re.compile(
@@ -226,6 +237,9 @@ def play(address, agent=PLAYER_AGENT):
     certificate = [text for text in errors if "certificate" in text.lower()]
     why = (certificate[0] if certificate else errors[-1] if errors else f"ffmpeg exit code {result.returncode}").strip()
     if any(word in line for line in lines for word in REFUSED):
+        gone = [line[line.index("HTTP error"):] for line in lines if GONE.search(line) and not PLACE.search(line)]
+        if gone:
+            return "failed", f"gone: {gone[0]}"[:120]
         return "blocked", why[:120]
     return "failed", why[:120]
 
